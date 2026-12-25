@@ -236,30 +236,39 @@ One tenant sends events, and each client sends its next request when it has the 
 
 | Clients | Requests/s with 1 event | Half of them within | Events/s, 100 in a request | Half of them within |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 120 | 8 ms | 8,900 | 11 ms |
-| 8 | 540 | 14 ms | 42,800 | 18 ms |
-| 32 | 510 | 60 ms | 46,400 | 66 ms |
+| 1 | 120 | 8 ms | 9,200 | 11 ms |
+| 8 | 570 | 13 ms | 44,900 | 17 ms |
+| 32 | 550 | 56 ms | 48,200 | 63 ms |
 
-One worker stores about 11,500 events per second, and four about 19,900, again in messages of 100 from one tenant.
+Workers store these events, again in messages of 100 from one tenant:
+
+| Workers | Events/s |
+| ---: | ---: |
+| 1 | 46,400 |
+| 2 | 81,100 |
+| 4 | 129,700 |
+
+Closing a month takes 0.3 s for one tenant with 1,000,000 events, and 1.6 s for 1,000 tenants with 1,000 events each. In
+an earlier series one of three runs took 3.4 s and 5.0 s, and I do not know why. The events of a tenant wait
+while its invoice is made.
 
 *The middle one of three runs, rounded. Apple M3 Pro, everything in Docker Desktop on the same computer as the sender,
 which was not otherwise idle, with default settings. No worker ran while the API was measured. Run it with
 `scripts/measure.sh`; it takes about two minutes.*
 
 - **Send many events in a request.** 100 events take hardly longer than one.
-- **The API accepts faster than the workers store.** The queue takes a peak, but over a long time the workers are the
-  limit. Four of them are less than twice as fast as one. I have not looked for the reason.
 - **32 clients get hardly more done than 8.** They only wait longer.
+- **One worker nearly keeps up with this API.** More of them empty the queue faster after a peak.
 
-Closing a month, with a million events in the database each time:
+### What the measurement found
 
-| | Three runs |
-| --- | ---: |
-| 1 tenant with 1,000,000 events | 0.3, 3.4 and 0.3 s |
-| 1,000 tenants with 1,000 events each | 1.6, 5.0 and 1.6 s |
+At first one worker stored 11,500 events per second, and four stored only 19,900. They were not waiting for each other:
+PostgreSQL was busy computing. The query that looks for conflicting events was planned well only once PostgreSQL had
+statistics about the table. Until then, it read all events of the tenant for every message, so storing got slower with each
+event: from 27,000 to 9,000 per second within 10 seconds. `ANALYZE` alone brought it to 44,000.
 
-The slow run was slow in both, and I do not know why. The events of a tenant wait while its invoice is made, so the first
-row is also about the longest time that they wait.
+Now the query looks up each event by its key, whatever PostgreSQL knows about the table. A test deletes the
+statistics and counts the rows that are read.
 
 ## Replace an API key
 

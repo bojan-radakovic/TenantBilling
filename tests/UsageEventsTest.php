@@ -65,6 +65,34 @@ final class UsageEventsTest extends ApiTestCase
         );
     }
 
+    /** Before PostgreSQL has statistics about the table, a bad plan would read all of them for every message. */
+    public function testStoringDoesNotReadAllEventsOfTheTenant(): void
+    {
+        $owner = Database::owner();
+        $owner->executeStatement(
+            "INSERT INTO usage_events (tenant_id, event_id, occurred_at, quantity, billing_month, received_at)
+             SELECT ?, 'old-' || n, now(), 1, date_trunc('month', now()), now() FROM generate_series(1, 20000) n",
+            [$this->tenant['id']],
+        );
+        $owner->executeQuery("SELECT pg_clear_relation_stats('public', 'usage_events'), pg_clear_attribute_stats('public', 'usage_events', attname, false) FROM pg_attribute WHERE attrelid = 'usage_events'::regclass AND attnum > 0");
+        $connection = self::getContainer()->get(Connection::class);
+        $read = static function () use ($connection): int {
+            $connection->executeQuery('SELECT pg_stat_force_next_flush()');
+            $rows = $connection->fetchOne("SELECT seq_tup_read + (SELECT sum(idx_tup_read) FROM pg_stat_user_indexes i WHERE i.relid = t.relid) FROM pg_stat_user_tables t WHERE relname = 'usage_events'");
+            \assert(is_numeric($rows));
+
+            return (int) $rows;
+        };
+        $before = $read();
+
+        $events = array_map(static fn (int $n): array => self::event('new-'.$n), range(1, 100));
+        self::getContainer()->get(UsageEventStore::class)->store(
+            new StoreUsageEvents($this->tenant['id'], '2027-01-01T00:00:00Z', $events),
+        );
+
+        self::assertLessThan(1000, $read() - $before);
+    }
+
     public function testSameEventIdOfAnotherTenantIsAnotherEvent(): void
     {
         $b = $this->createTenant('B');
