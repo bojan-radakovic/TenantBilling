@@ -1,0 +1,15 @@
+# PHP
+/vendor/
+/var/
+/public/bundles/
+/config/reference.php
+/.php-cs-fixer.cache
+/.phpunit.cache/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Secrets
+.env

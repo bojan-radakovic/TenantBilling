@@ -1,0 +1,14 @@
+security:
+    firewalls:
+        health:
+            pattern: ^/health$
+            security: false
+        api:
+            stateless: true
+            access_token:
+                token_handler: App\Security\ApiKeyHandler
+                failure_handler: App\Security\Unauthorized
+            entry_point: App\Security\Unauthorized
+    # Everything else needs a key, also an endpoint that somebody adds later.
+    access_control:
+        - { path: ^/, roles: ROLE_TENANT }

@@ -1,0 +1,61 @@
+{
+    "name": "bojan-radakovic/tenant-billing",
+    "description": "Usage-based billing for a multi-tenant SaaS",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.5",
+        "ext-pdo_pgsql": "*",
+        "doctrine/dbal": "^4.6",
+        "doctrine/doctrine-bundle": "^3.4",
+        "doctrine/doctrine-migrations-bundle": "^4.0",
+        "doctrine/migrations": "^3.10",
+        "doctrine/orm": "^3.8",
+        "symfony/console": "7.4.*",
+        "symfony/flex": "^2",
+        "symfony/framework-bundle": "7.4.*",
+        "symfony/monolog-bundle": "^4.1",
+        "symfony/runtime": "7.4.*",
+        "symfony/security-bundle": "7.4.*",
+        "symfony/yaml": "7.4.*"
+    },
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.95",
+        "phpstan/phpstan": "^2.4",
+        "phpstan/phpstan-doctrine": "^2.1",
+        "phpstan/phpstan-symfony": "^2.1",
+        "phpunit/phpunit": "^13.5",
+        "symfony/browser-kit": "7.4.*"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/",
+            "Migrations\\": "migrations/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "App\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "symfony/flex": true,
+            "symfony/runtime": true
+        },
+        "platform": {
+            "php": "8.5.0"
+        },
+        "sort-packages": true
+    },
+    "extra": {
+        "runtime": {
+            "disable_dotenv": true
+        },
+        "symfony": {
+            "allow-contrib": false,
+            "docker": false,
+            "require": "7.4.*"
+        }
+    }
+}

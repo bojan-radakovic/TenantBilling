@@ -1,0 +1,14 @@
+*
+!bin
+!composer.json
+!composer.lock
+!symfony.lock
+!config
+!migrations
+!public
+!src
+!tests
+!phpunit.dist.xml
+!phpstan.dist.neon
+!.php-cs-fixer.dist.php
+config/reference.php
