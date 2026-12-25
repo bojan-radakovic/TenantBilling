@@ -31,8 +31,8 @@ before adding any dependency not listed here.
 
 ### Tenants and isolation
 
-- A tenant has a name, one currency (EUR or USD) that never changes, an API key and `closed_through`, the
-  last month that was closed.
+- A tenant has a name, one currency (EUR or USD) that never changes, one or more API keys and
+  `closed_through`, the last month that was closed. The last active key cannot be revoked.
 - PostgreSQL row-level security keeps tenants apart. Every table with a `tenant_id` has a policy that
   compares it with the setting `app.tenant_id`. So it also covers raw SQL and a repository method that
   forgot the condition, which a Doctrine filter would not.
@@ -42,7 +42,8 @@ before adding any dependency not listed here.
 - Without a tenant, reading a row of such a table is an error, not an empty answer.
 - Foreign keys between tables of a tenant include `tenant_id`, so a row can never point to a row of
   another tenant.
-- `tenants` itself has no policy, because the API key is looked up before the tenant is known. Failed
+- `tenants` itself has no policy, because closing a month has to find every tenant. An API key is looked up by a function
+  that may look past the policy of `api_keys`, because the tenant is not known yet. Failed
   messages have none either: only an operator reads them.
 - Two database roles: `billing_owner` owns the schema and runs the migrations, and `billing_app` is used by
   the service with only the privileges it needs. The owner of a table is not bound by its policies, so the
@@ -111,7 +112,8 @@ before adding any dependency not listed here.
 
 ## Data model
 
-- `tenants`: `id`, `name`, `currency`, `api_key_hash` (unique), `closed_through`, `created_at`
+- `tenants`: `id`, `name`, `currency`, `closed_through`, `created_at`
+- `api_keys`: `id`, `tenant_id`, `key_hash` (unique), `created_at`, `revoked_at`
 - `price_plans`: `id`, `tenant_id`, `valid_from`, `included_units`, `price_per_1000`.
   Unique (`tenant_id`, `valid_from`)
 - `price_audit`: `id`, `tenant_id`, `actor` (`operator` or `console`), `old_value`, `new_value`, `created_at`
