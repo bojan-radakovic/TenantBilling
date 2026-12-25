@@ -49,11 +49,15 @@ final readonly class UsageEventStore
                 $values + ['closed' => $closedThrough],
             );
             // A second statement, so it also sees what other requests stored while the first one waited.
+            // LIMIT makes PostgreSQL look up each event by its key. With a plain join it read all events of the tenant
+            // for every message, as long as it had no statistics about a new table.
             $this->connection->executeStatement(
                 'INSERT INTO event_conflicts (tenant_id, event_id, occurred_at, quantity, received_at)
                  SELECT :tenant, e.event_id, e.occurred_at, e.quantity, :received
                  FROM '.self::EVENTS.'
-                 JOIN usage_events stored USING (event_id)
+                 CROSS JOIN LATERAL (
+                     SELECT occurred_at, quantity FROM usage_events WHERE event_id = e.event_id LIMIT 1
+                 ) stored
                  WHERE (stored.occurred_at, stored.quantity) <> (e.occurred_at, e.quantity)
                  ORDER BY e.event_id, e.position
                  ON CONFLICT DO NOTHING',
