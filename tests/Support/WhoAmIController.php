@@ -10,8 +10,8 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 
 /**
- * Exists only in the tests: there is no endpoint that needs a key yet. It asks for no user itself, so only
- * the rule for all paths can refuse a request without a key.
+ * Exists only in the tests. It asks for no user itself, so only the rule for all paths can refuse a request
+ * without a key.
  */
 final class WhoAmIController
 {

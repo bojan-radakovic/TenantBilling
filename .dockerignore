@@ -8,6 +8,7 @@
 !public
 !src
 !tests
+!openapi.yaml
 !phpunit.dist.xml
 !phpstan.dist.neon
 !.php-cs-fixer.dist.php
