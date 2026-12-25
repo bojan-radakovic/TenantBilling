@@ -6,6 +6,7 @@ namespace App\Tenancy;
 
 use App\Entity\PricePlan;
 use App\Entity\Tenant;
+use App\Entity\TenantKey;
 use App\Security\ApiKey;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -34,8 +35,9 @@ final readonly class TenantCreator
         $this->context->run($id, function () use ($id, $name, $currency, $includedUnits, $pricePer1000, $apiKey): void {
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $month = $now->modify('first day of this month midnight');
-            $tenant = new Tenant($id, $name, $currency, ApiKey::hash($apiKey), $month->modify('-1 month'), $now);
+            $tenant = new Tenant($id, $name, $currency, $month->modify('-1 month'), $now);
             $this->entityManager->persist($tenant);
+            $this->entityManager->persist(new TenantKey($tenant, ApiKey::hash($apiKey), $now));
             $this->entityManager->persist(new PricePlan($tenant, $month, $includedUnits, $pricePer1000));
         });
 

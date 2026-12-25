@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Tests;
 
+use App\Security\ApiKey;
+use App\Tenancy\TenantContext;
 use App\Tenancy\TenantCreator;
 use App\Tests\Support\Database;
+use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -58,12 +61,25 @@ final class ApiKeyTest extends WebTestCase
     public function testStoredHashIsNotKey(): void
     {
         self::getContainer()->get(TenantCreator::class)->create('A', 'EUR', 0, 0);
-        $hash = Database::owner()->fetchOne('SELECT api_key_hash FROM tenants');
+        $hash = Database::owner()->fetchOne('SELECT key_hash FROM api_keys');
         self::assertIsString($hash);
 
         $this->client->request('GET', '/test/who-am-i', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$hash]);
 
         self::assertResponseStatusCodeSame(401);
+    }
+
+    public function testServiceCannotReadTheKeysOfOtherTenants(): void
+    {
+        $creator = self::getContainer()->get(TenantCreator::class);
+        $a = $creator->create('A', 'EUR', 0, 0);
+        $creator->create('B', 'EUR', 0, 0);
+
+        self::assertSame(2, Database::owner()->fetchOne('SELECT count(*) FROM api_keys'));
+        self::assertSame([ApiKey::hash($a['apiKey'])], self::getContainer()->get(TenantContext::class)->run(
+            $a['id'],
+            static fn (): array => self::getContainer()->get(Connection::class)->fetchFirstColumn('SELECT key_hash FROM api_keys'),
+        ));
     }
 
     public function testHealthNeedsNoKey(): void

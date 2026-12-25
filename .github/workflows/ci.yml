@@ -17,10 +17,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [style, static, vulnerable, test, compose, broker, crash, billing]
+        check: [style, static, vulnerable, test, compose, broker, crash, billing, load, upgrade]
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # upgrade builds older commits
       - run: scripts/check.sh ${{ matrix.check }}

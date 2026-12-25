@@ -19,8 +19,6 @@ class Tenant
         public readonly string $name,
         #[ORM\Column(type: Types::TEXT)]
         public readonly string $currency,
-        #[ORM\Column(type: Types::TEXT, unique: true)]
-        public readonly string $apiKeyHash,
         /** The last month that was closed, as its first day. */
         #[ORM\Column(type: Types::DATE_IMMUTABLE)]
         public private(set) \DateTimeImmutable $closedThrough,

@@ -123,7 +123,7 @@ final class PricePlanTest extends ApiTestCase
     public function testCharge(int $units, int $included, int $price, int $expected): void
     {
         $now = new \DateTimeImmutable();
-        $plan = new PricePlan(new Tenant(1, 'A', 'EUR', '', $now, $now), $now, $included, $price);
+        $plan = new PricePlan(new Tenant(1, 'A', 'EUR', $now, $now), $now, $included, $price);
 
         self::assertSame($expected, $plan->charge($units)->getMinorAmount()->toInt());
     }

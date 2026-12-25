@@ -7,6 +7,7 @@ namespace App\Tests;
 use App\Billing\Month;
 use App\Tests\Support\ApiTestCase;
 use App\Tests\Support\Database;
+use App\Tests\Support\OtherProcess;
 use App\Usage\StoreUsageEvents;
 use App\Usage\UsageEventStore;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
@@ -101,7 +102,7 @@ final class InvoiceTest extends ApiTestCase
 
     public function testInvoiceHasEventsThatWereBeingStoredWhenClosingStarted(): void
     {
-        $output = $this->closeInAnotherProcessDuring(function (): void {
+        $output = OtherProcess::runDuring(['app:invoices:close-month', self::month(4)], function (): void {
             // As UsageEventStore does it: lock the tenant, and then store.
             Database::owner()->executeQuery('SELECT 1 FROM tenants WHERE id = ? FOR SHARE', [$this->payer['id']]);
             Database::owner()->insert('usage_events', [
@@ -116,7 +117,7 @@ final class InvoiceTest extends ApiTestCase
 
     public function testMonthThatSomebodyElseIsClosingIsNoError(): void
     {
-        $output = $this->closeInAnotherProcessDuring(function (): void {
+        $output = OtherProcess::runDuring(['app:invoices:close-month', self::month(4)], function (): void {
             Database::owner()->executeStatement(
                 'UPDATE tenants SET closed_through = ? WHERE id = ?',
                 [self::day(4), $this->payer['id']],
@@ -175,37 +176,6 @@ final class InvoiceTest extends ApiTestCase
         self::assertSame(0, Database::owner()->fetchOne(
             'SELECT count(*) FROM invoices i WHERE total <> (SELECT sum(amount) FROM invoice_lines WHERE invoice_id = i.id)',
         ), "seed $seed");
-    }
-
-    /**
-     * Closes the month while a transaction is open, and commits it when the closing waits for it.
-     *
-     * @param callable(): void $work what the open transaction does
-     */
-    private function closeInAnotherProcessDuring(callable $work): string
-    {
-        $owner = Database::owner();
-        $owner->beginTransaction();
-        $work();
-        $log = (string) tempnam(sys_get_temp_dir(), 'close');
-        $process = proc_open(
-            [\PHP_BINARY, 'bin/console', 'app:invoices:close-month', self::month(4)],
-            [1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']],
-            $pipes,
-            \dirname(__DIR__),
-        );
-        self::assertIsResource($process);
-        $waits = false;
-        for ($i = 0; $i < 500 && !$waits; ++$i) {
-            usleep(20_000);
-            $waits = 0 < $owner->fetchOne('SELECT count(*) FROM pg_locks WHERE NOT granted');
-        }
-        $owner->commit();
-        proc_close($process);
-        $output = (string) file_get_contents($log);
-        self::assertTrue($waits, 'The closing did not wait: '.$output);
-
-        return $output;
     }
 
     /** @param list<array{string, int, int}> $events id, months ago, quantity */
