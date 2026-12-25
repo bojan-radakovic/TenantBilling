@@ -52,7 +52,8 @@ before adding any dependency not listed here.
 
 - Tenants send `Authorization: Bearer <key>`. Keys are random, shown once by the command that creates the
   tenant, and stored only as a SHA-256 hash.
-- The operator has a separate key; its hash is in the environment. Only the operator can set prices.
+- The operator has a separate key, made by `app:operator-key:create`; its hash is in the environment. Only the
+  operator can set prices, and it cannot read usage or invoices. A key without the right gets `403`.
 - A tenant that asks for data of another one gets `404`, the same as for data that does not exist.
 
 ### Usage events
@@ -85,8 +86,8 @@ before adding any dependency not listed here.
 
 - A price plan has a tenant, the first month in which it is valid, the included units, and the price of
   1,000 further units in minor units. A price per single unit in cents could not express 0.0004 EUR.
-- The first plan is created with the tenant and starts in the current month. Later ones can only start in a future month, so a price never
-  changes for usage that has already happened.
+- The first plan is created with the tenant and starts in the current month. Later ones can only start in a future month, and can be
+  corrected until it starts, so a price never changes for usage that has already happened.
 - The charge of a month is `max(0, units − included) × price / 1000`, rounded once, half up, to minor units.
   Amounts are `bigint` in the database and `brick/money` in PHP.
 - Every change to a price plan is written to `price_audit` in the same transaction by a Doctrine listener:
@@ -100,7 +101,7 @@ before adding any dependency not listed here.
 - Closing locks the row of the tenant (`PESSIMISTIC_WRITE`), and the handler of usage events takes a shared lock
   on the same row. So an event is either stored before the invoice is computed, or sees that the month is closed.
 - Each event stores its `billing_month`: the month of `occurred_at`, or the first open month if that one is closed.
-- An invoice has a line for its own month, and one for each earlier month with late events. The amount of a
+- An invoice has a line for its own month, also without usage, and one for each earlier month with late events. The amount of a
   late line is the charge for all units of that month now, minus what was already invoiced for it. So late events use
   the price and the remaining included units of their own month, and the lines of a month always add up to one
   charge for all its events.
@@ -113,7 +114,7 @@ before adding any dependency not listed here.
 - `tenants`: `id`, `name`, `currency`, `api_key_hash` (unique), `closed_through`, `created_at`
 - `price_plans`: `id`, `tenant_id`, `valid_from`, `included_units`, `price_per_1000`.
   Unique (`tenant_id`, `valid_from`)
-- `price_audit`: `id`, `tenant_id`, `actor`, `old_value`, `new_value`, `created_at`
+- `price_audit`: `id`, `tenant_id`, `actor` (`operator` or `console`), `old_value`, `new_value`, `created_at`
 - `usage_events`: `tenant_id`, `event_id`, `occurred_at`, `quantity`, `billing_month`, `received_at`.
   Primary key (`tenant_id`, `event_id`)
 - `event_conflicts`: `id`, `tenant_id`, `event_id`, `occurred_at`, `quantity`, `received_at`. The same conflict is

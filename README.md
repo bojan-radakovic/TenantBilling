@@ -6,7 +6,8 @@ Usage-based billing for a multi-tenant SaaS, in Symfony. Tenants send usage even
 invoice per tenant and month. The goal is that every accepted event is billed exactly once, to the right
 tenant, at the price of its month.
 
-**In progress.** Tenants can send usage events, and see how much they used. Prices and invoices come next. [SPEC.md](SPEC.md) describes the whole project and its phases.
+**In progress.** Everything works: events, prices and invoices. A longer crash test and a migration without downtime
+come next. [SPEC.md](SPEC.md) describes the whole project and its phases.
 
 ## How tenants are kept apart
 
@@ -42,6 +43,23 @@ flowchart LR
 - **Usage is a moment behind**, because events are stored after they are accepted.
 
 [openapi.yaml](openapi.yaml) describes the API, and the tests compare every answer with it.
+
+## How a month is billed
+
+`app:invoices:close-month 2027-01` makes one invoice per tenant. It is safe to run it again, or twice at once.
+
+- **An event is on exactly one invoice**, also when it arrives while the month is being closed. Closing locks the tenant,
+  and storing events needs the same lock. So an event is either stored before the invoice is computed, or sees that
+  the month is closed, and then it goes to the next one.
+- **A late event is paid at the price of its own month.** The next invoice gets a line for that month: the charge for all its
+  units now, less what was already invoiced.
+- **Rounding happens once per month**, not per event. A test with random events, prices and closings checks that the
+  lines of each month add up to one charge for all its events.
+- **A price can only change for a future month**, and every change is written down with its old and new value.
+- **An invoice never changes.** The database does not allow the service to update or delete one.
+- **If one tenant fails**, the others still get their invoices, and the next run tries it again.
+
+Close a month a little after its end: events that still wait in the queue go to the next invoice.
 
 ## Run it
 
@@ -80,6 +98,38 @@ curl -i http://localhost:8085/usage-events -H "Authorization: Bearer $KEY" -H 'C
 curl "http://localhost:8085/tenants/1/usage?month=$(date -u +%Y-%m)" -H "Authorization: Bearer $KEY"
 ```
 
+Make a key for the operator, who sets the prices. Put the line `OPERATOR_KEY_HASH=…` from the answer into `.env`, and
+start the service again:
+
+```bash
+docker compose exec api php bin/console app:operator-key:create
+```
+
+```bash
+docker compose up --detach --wait api worker
+```
+
+```bash
+curl -X PUT http://localhost:8085/tenants/1/price-plans/2099-01 -H "Authorization: Bearer <operator key>" -H 'Content-Type: application/json' -d '{"included_units": 500, "price_per_1000": 60}'
+```
+
+Only a month that has ended can be closed, so there is nothing to bill for a new tenant. To see an invoice now, pretend
+that the tenant is a month older:
+
+```bash
+docker compose exec postgres psql -U postgres -d billing -c "UPDATE tenants SET closed_through = closed_through - interval '1 month' WHERE id = 1" -c "UPDATE price_plans SET valid_from = valid_from - interval '1 month' WHERE tenant_id = 1 AND valid_from < now()"
+```
+
+Send events of last month as above, with another `event_id`. Then close that month, for example November 2026:
+
+```bash
+docker compose exec api php bin/console app:invoices:close-month 2026-11
+```
+
+```bash
+curl http://localhost:8085/invoices/1 -H "Authorization: Bearer $KEY"
+```
+
 See the isolation at work. As tenant 1, a query without any condition returns one plan:
 
 ```bash
@@ -112,7 +162,12 @@ scripts/check.sh
 This checks the style, the types and known vulnerabilities, runs the tests against a real PostgreSQL and
 RabbitMQ, and starts the whole system on an empty database. `broker` and `crash` kill
 RabbitMQ and a worker and stop PostgreSQL while events arrive, and then every accepted event must be counted
-once. It needs only Docker, and does not touch a running system or its data. CI runs the same checks.
+once. `billing` closes a month three times at once while its events arrive. It needs
+only Docker, and does not touch a running system or its data. CI runs the same checks.
+
+## What is left out
+
+Taxes, legal invoice numbers, PDF, email and payments. An invoice here is the amount and how it was computed.
 
 ## License
 
