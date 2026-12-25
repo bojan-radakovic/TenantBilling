@@ -15,6 +15,9 @@ use Symfony\Component\HttpKernel\KernelInterface;
 
 abstract class ApiTestCase extends WebTestCase
 {
+    /** Its hash is in docker-compose.yml. */
+    protected const string OPERATOR = 'test';
+
     protected KernelBrowser $client;
     /** @var array{id: int, apiKey: string} */
     protected array $tenant;
@@ -32,9 +35,9 @@ abstract class ApiTestCase extends WebTestCase
      *
      * @return array{id: int, apiKey: string}
      */
-    protected function createTenant(string $name): array
+    protected function createTenant(string $name, int $includedUnits = 0, int $pricePer1000 = 0): array
     {
-        $tenant = self::getContainer()->get(TenantCreator::class)->create($name, 'EUR', 0, 0);
+        $tenant = self::getContainer()->get(TenantCreator::class)->create($name, 'EUR', $includedUnits, $pricePer1000);
         Database::owner()->executeStatement(
             "UPDATE price_plans SET valid_from = valid_from - interval '4 months' WHERE tenant_id = ?",
             [$tenant['id']],
@@ -69,7 +72,11 @@ abstract class ApiTestCase extends WebTestCase
         $content = (string) $response->getContent();
         self::assertSame($status, $response->getStatusCode(), $content);
 
-        $template = (string) preg_replace('~^/tenants/[^/]+/~', '/tenants/{id}/', (string) parse_url($path, \PHP_URL_PATH));
+        $template = (string) preg_replace(
+            ['~^/(tenants|invoices)/[^/]+~', '~/price-plans/.+~'],
+            ['/$1/{id}', '/price-plans/{month}'],
+            (string) parse_url($path, \PHP_URL_PATH),
+        );
         $factory = new Psr17Factory();
         new ValidatorBuilder()->fromYamlFile(\dirname(__DIR__, 2).'/openapi.yaml')->getResponseValidator()->validate(
             new OperationAddress($template, strtolower($method)),

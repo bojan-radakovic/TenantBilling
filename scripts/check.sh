@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs the checks of the project. Needs only Docker: no PHP and no Composer.
 #   scripts/check.sh          all of them at the same time
-#   scripts/check.sh <name>   one of them: style, static, vulnerable, test, compose, broker or crash
+#   scripts/check.sh <name>   one of them: style, static, vulnerable, test, compose, broker, crash or billing
 # CI runs the same checks, each on its own machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-checks="style static vulnerable test compose broker crash"
+checks="style static vulnerable test compose broker crash billing"
 
 # Runs a script in the image with the tools. It works on a copy, so nothing reaches the repository.
 in_image() {
@@ -24,7 +24,7 @@ style() {
 
 static() {
   in_image '
-    export APP_ENV=test DATABASE_URL=postgresql://none RABBITMQ_URL=amqp://none
+    export APP_ENV=test DATABASE_URL=postgresql://none RABBITMQ_URL=amqp://none OPERATOR_KEY_HASH=
     php bin/console cache:warmup
     php bin/console lint:yaml config --parse-tags
     php bin/console doctrine:schema:validate --skip-sync
@@ -36,7 +36,7 @@ vulnerable() { in_image 'composer audit --locked'; }
 # A project of its own, so a running system and its data are not touched.
 own_project() {
   export POSTGRES_PASSWORD=check BILLING_OWNER_PASSWORD=owner BILLING_APP_PASSWORD=app RABBITMQ_PASSWORD=queue
-  export POSTGRES_PORT=0 API_PORT=0 RABBITMQ_UI_PORT=0
+  export OPERATOR_KEY_HASH="" POSTGRES_PORT=0 API_PORT=0 RABBITMQ_UI_PORT=0
   export COMPOSE_PROJECT_NAME="tenantbilling-check-$1-$$" COMPOSE_ENV_FILES=/dev/null
   trap 'docker compose --profile tools down --volumes >/dev/null 2>&1 || true; docker image rm "$COMPOSE_PROJECT_NAME-app" "$COMPOSE_PROJECT_NAME-dev" >/dev/null 2>&1 || true' EXIT
 }
@@ -85,7 +85,7 @@ compose() (
   [ "$code" = 0 ] || { echo "it exited with $code"; exit 1; }
 )
 
-# For broker and crash: the running system with three workers, and functions to send events and count them.
+# For broker, crash and billing: the running system with three workers, and functions to send events and count them.
 start_system() {
   docker compose up --build --detach --wait --quiet-pull --scale worker=3 api worker || { docker compose logs; exit 1; }
   url="http://$(docker compose port api 8080)"
@@ -212,6 +212,64 @@ crash() (
   docker compose logs worker | grep -q 'retry #6' || { echo "the worker did not go on trying"; docker compose logs --tail 20 worker; exit 1; }
   docker compose up --detach --wait postgres
   counted
+)
+
+# Closes a month several times at once while its events are still arriving.
+billing() (
+  own_project billing
+  start_system
+  # The tenant exists since last month, and sends events of last month.
+  sql "UPDATE tenants SET closed_through = closed_through - interval '1 month';
+       UPDATE price_plans SET valid_from = valid_from - interval '1 month', price_per_1000 = 1000"
+  month=$(sql "SELECT to_char(valid_from, 'YYYY-MM') FROM price_plans")
+  now="$month-28T12:00:00Z"
+  close_month() { docker compose exec -T api php bin/console app:invoices:close-month "$month"; }
+
+  echo "== events arrive before, while and after the month is closed three times at once"
+  accept
+  counted
+  closings=$(mktemp)
+  for _ in 1 2 3; do close_month >>"$closings" & done
+  for _ in {1..15}; do accept; done
+  wait
+  accept
+  counted
+  cat "$closings"
+  [ "$(awk '{ made += $1 } END { print made + 0 }' "$closings")" = 1 ] || { echo "want one invoice in all three runs"; exit 1; }
+
+  invoice=$(sql "SELECT units || '|' || amount FROM invoice_lines")
+  billed=$(sql "SELECT sum(quantity) FROM usage_events WHERE billing_month = '$month-01'")
+  open=$(sql "SELECT sum(quantity) FROM usage_events WHERE billing_month > '$month-01'")
+  echo "$invoice are the units and cents of the invoice, $billed units were stored before it and $open after it"
+  [ "$invoice" = "$billed|$billed" ] || { echo "the invoice is wrong"; exit 1; }
+  [ "$((billed + open))" = $((sent * 2)) ] && [ "$open" -ge 200 ] || { echo "events are missing"; exit 1; }
+
+  echo "== only the operator can set a price"
+  put() { # key, month: prints the status
+    curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 -X PUT -H "Authorization: Bearer $1" \
+      -H 'Content-Type: application/json' --data '{"included_units":0,"price_per_1000":0}' "$url/tenants/1/price-plans/${2:-2099-01}"
+  }
+  operator=$(docker compose exec -T api php bin/console app:operator-key:create)
+  operator_key=$(echo "$operator" | sed -n 's/^Operator key: //p')
+  [ "$(put "$operator_key")" = 401 ] || { echo "the key works before its hash is in the environment"; exit 1; }
+  OPERATOR_KEY_HASH=$(echo "$operator" | sed -n 's/^OPERATOR_KEY_HASH=//p')
+  export OPERATOR_KEY_HASH
+  docker compose up --detach --wait api
+  url="http://$(docker compose port api 8080)"
+  [ "$(put "$key")" = 403 ] || { echo "a tenant can set its price"; exit 1; }
+  [ "$(put "$operator_key")" = 200 ] || { echo "the operator cannot set a price"; exit 1; }
+
+  echo "== the same new price ten times at once"
+  # Nobody can store while the tenant is locked, so all ten look for the old price before one has stored the new one.
+  docker compose exec -T postgres psql -U postgres -d billing -qc "BEGIN" -c "SELECT 1 FROM tenants FOR UPDATE" \
+    -c "SELECT pg_sleep(3)" -c "COMMIT" >/dev/null &
+  sleep 1
+  answers=$(mktemp)
+  for _ in {1..10}; do put "$operator_key" 2098-01 >>"$answers" & done
+  wait
+  [ "$(cat "$answers")" = "$(printf '200%.0s' {1..10})" ] || { echo "answered $(cat "$answers")"; exit 1; }
+  [ "$(sql "SELECT count(*) FROM price_audit WHERE new_value->>'valid_from' = '2098-01-01'")" = 1 ] ||
+    { echo "the history is wrong"; exit 1; }
 )
 
 case " $checks " in

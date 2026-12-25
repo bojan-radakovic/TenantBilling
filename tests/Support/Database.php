@@ -25,6 +25,6 @@ final class Database
 
     public static function clean(): void
     {
-        self::owner()->executeStatement('TRUNCATE tenants, price_plans, usage_events, event_conflicts, failed_messages RESTART IDENTITY');
+        self::owner()->executeStatement('TRUNCATE tenants, price_plans, price_audit, usage_events, event_conflicts, failed_messages, invoices, invoice_lines RESTART IDENTITY');
     }
 }
