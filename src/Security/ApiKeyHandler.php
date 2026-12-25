@@ -27,7 +27,7 @@ final readonly class ApiKeyHandler implements AccessTokenHandlerInterface
         }
 
         $id = $this->connection->fetchOne(
-            'SELECT id FROM tenants WHERE api_key_hash = ?',
+            'SELECT tenant_of_key(?)',
             [ApiKey::hash($accessToken)],
         );
         if (!\is_int($id)) {
