@@ -61,7 +61,7 @@ final class ApiKeyTest extends WebTestCase
     public function testStoredHashIsNotKey(): void
     {
         self::getContainer()->get(TenantCreator::class)->create('A', 'EUR', 0, 0);
-        $hash = Database::owner()->fetchOne('SELECT api_key_hash FROM tenants');
+        $hash = Database::owner()->fetchOne('SELECT key_hash FROM api_keys');
         self::assertIsString($hash);
 
         $this->client->request('GET', '/test/who-am-i', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$hash]);

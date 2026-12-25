@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs the checks of the project. Needs only Docker: no PHP and no Composer.
 #   scripts/check.sh          all of them at the same time
-#   scripts/check.sh <name>   one of them: style, static, vulnerable, test, compose, broker, crash, billing or load
+#   scripts/check.sh <name>   one of them: style, static, vulnerable, test, compose, broker, crash, billing, load or upgrade
 # CI runs the same checks, each on its own machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-checks="style static vulnerable test compose broker crash billing load"
+checks="style static vulnerable test compose broker crash billing load upgrade"
 
 # Runs a script in the image with the tools. It works on a copy, so nothing reaches the repository.
 in_image() {
@@ -277,6 +277,122 @@ load() (
   own_project load
   docker compose up --build --detach --wait --quiet-pull api worker || { docker compose logs; exit 1; }
   scripts/crash.sh || { docker compose logs --tail 60 api worker; exit 1; }
+)
+
+# Goes from the release with tenants.api_key_hash to the one with api_keys. In every step two versions run at
+# the same time under load, and no request may fail.
+upgrade() (
+  own_project upgrade
+  images=()
+  trap 'docker ps --all --quiet --filter "name=$COMPOSE_PROJECT_NAME-v-" | xargs docker rm --force --volumes >/dev/null 2>&1 || true
+    docker compose --profile tools down --volumes >/dev/null 2>&1 || true
+    docker image rm "${images[@]}" "$COMPOSE_PROJECT_NAME-app" >/dev/null 2>&1 || true' EXIT
+
+  builds=()
+  for release in old:4fea87f19688 both:8a4467f2225d; do
+    image="$COMPOSE_PROJECT_NAME-${release%:*}"
+    images+=("$image")
+    git archive "${release#*:}" | docker build --quiet --target prod --tag "$image" - &
+    builds+=($!)
+  done
+  docker compose build --quiet api
+  for build in "${builds[@]}"; do wait "$build"; done
+  docker tag "$COMPOSE_PROJECT_NAME-app" "$COMPOSE_PROJECT_NAME-new"
+  images+=("$COMPOSE_PROJECT_NAME-new")
+  docker compose up --detach --wait --quiet-pull postgres rabbitmq
+
+  run() { # version, role, docker options and command
+    local version=$1 role=$2
+    shift 2
+    docker run --network "${COMPOSE_PROJECT_NAME}_default" -e OPERATOR_KEY_HASH= -e RABBITMQ_URL=amqp://billing:queue@rabbitmq:5672/%2f \
+      -e DATABASE_URL="postgresql://billing_$role:$role@postgres:5432/billing" "${@:1:$#-1}" "$COMPOSE_PROJECT_NAME-$version" sh -c "${!#}"
+  }
+  migrate() { run "$1" owner --rm "php bin/console doctrine:migrations:migrate --no-interaction --quiet"; } # version
+  start() { # version
+    run "$1" app --detach --name "$COMPOSE_PROJECT_NAME-v-$1" --network-alias "$1" "exec frankenphp run --config /etc/frankenphp/Caddyfile" >/dev/null
+    run "$1" app --detach --name "$COMPOSE_PROJECT_NAME-v-$1-worker" "exec php bin/console messenger:consume usage" >/dev/null
+    for _ in {1..50}; do
+      docker exec "$COMPOSE_PROJECT_NAME-v-$1" curl --fail --silent http://localhost:8080/health >/dev/null && return
+      sleep 0.2
+    done
+    echo "$1 did not start"
+    return 1
+  }
+  stop() { docker stop "$COMPOSE_PROJECT_NAME-v-$1" "$COMPOSE_PROJECT_NAME-v-$1-worker" >/dev/null; } # version
+  keys=()
+  tenant() { # version: creates a tenant with this version of the code
+    keys+=("$(docker exec "$COMPOSE_PROJECT_NAME-v-$1" php bin/console app:tenant:create "of $1" 2>/dev/null | sed -n 's/^API key: //p' || true)")
+    [ -n "${keys[${#keys[@]}-1]}" ] || { echo "$1 cannot create a tenant"; exit 1; }
+  }
+  books=$(mktemp)
+  send() { # seconds, versions: every request must be accepted
+    docker compose run --rm --no-deps load php /load.php --strict --seconds="$1" --month="$(date -u +%Y-%m)" "$2" "${keys[@]}" >>"$books"
+  }
+  both_work() { send 3 "http://$1:8080,http://$2:8080" || { echo "$1 and $2 do not work together"; exit 1; }; }
+  sql() { docker compose exec -T postgres psql -U postgres -d billing -qtA -c "$1"; }
+
+  # A migration must give up quickly behind a long transaction, or all requests would wait. Then it is run again.
+  migrate_under_load() { # version of the migration, version that runs
+    local sender blocker answer
+    send 9 "http://$2:8080" &
+    sender=$!
+    sleep 1
+    sql "BEGIN; SELECT count(*) FROM tenants; SELECT pg_sleep(5); COMMIT" >/dev/null &
+    blocker=$!
+    sleep 1
+    answer=$(migrate "$1" 2>&1) && { echo "the migration did not give up"; exit 1; }
+    [[ $answer = *"lock timeout"* ]] || { echo "the migration failed for another reason: $answer"; exit 1; }
+    wait "$blocker"
+    migrate "$1"
+    wait "$sender" || { echo "a request failed during the migration"; exit 1; }
+  }
+
+  echo "== the old release"
+  migrate old
+  start old
+  tenant old
+
+  echo "== expand"
+  migrate_under_load both old
+
+  echo "== old and both"
+  start both
+  tenant old
+  tenant both
+  both_work old both
+  stop old
+
+  echo "== both and new"
+  start new
+  tenant both
+  tenant new
+  replaced=${keys[0]}
+  keys[0]=$(docker exec "$COMPOSE_PROJECT_NAME-v-new" php bin/console app:api-key:create 1 2>/dev/null | sed -n 's/^API key: //p')
+  docker exec "$COMPOSE_PROJECT_NAME-v-new" php bin/console app:api-key:revoke 1 1
+  for version in both new; do
+    got=$(docker exec "$COMPOSE_PROJECT_NAME-v-$version" curl --silent --output /dev/null --write-out '%{http_code}' \
+      -H "Authorization: Bearer $replaced" "http://localhost:8080/tenants/1/usage?month=$(date -u +%Y-%m)")
+    [ "$got" = 401 ] || { echo "$version answered $got to a revoked key, want 401"; exit 1; }
+  done
+  both_work both new
+  stop both
+
+  echo "== contract"
+  migrate_under_load new new
+  tenant new
+  send 1 http://new:8080
+
+  grep '^total' "$books"
+  slowest=$(sed -n 's/^total.*slowest \([0-9]*\) ms/\1/p' "$books" | sort -n | tail -1)
+  [ "$slowest" -lt 4000 ] || { echo "a request took $slowest ms, because it waited for a migration"; exit 1; }
+  want=$(awk '/^tenant/ { n += $3 } END { print n }' "$books")
+  for _ in {1..60}; do
+    got=$(sql "SELECT count(*) FROM usage_events")
+    [ "$got" != "$want" ] || break
+    sleep 0.5
+  done
+  [ "$got" = "$want" ] || { echo "$got events are stored, but $want were accepted"; exit 1; }
+  echo "$want events accepted and stored, and no request failed"
 )
 
 case " $checks " in

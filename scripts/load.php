@@ -19,19 +19,21 @@ $options = getopt('', ['seconds:', 'month:', 'strict'], $rest);
 $strict = isset($options['strict']);
 $end = microtime(true) + (float) $options['seconds'];
 $run = bin2hex(random_bytes(4));
+$from = strtotime($options['month'].'-01 00:00:00 UTC');
+$to = min(strtotime('+1 month', $from) - 1, time());
 
 $books = array_fill(0, count($keys), ['events' => 0, 'units' => 0]);
 $requests = $again = $next = 0;
 $slowest = 0.0;
 
-$newBatch = static function () use (&$next, $keys, $options, $run): array {
+$newBatch = static function () use (&$next, $keys, $from, $to, $run): array {
     $batch = ['tenant' => array_rand($keys), 'units' => 0, 'events' => [], 'booked' => false];
     for ($i = random_int(1, 50); $i > 0; --$i) {
         $quantity = random_int(1, 1000);
         $batch['units'] += $quantity;
         $batch['events'][] = [
             'event_id' => $run.'-'.++$next,
-            'occurred_at' => sprintf('%s-%02dT12:00:00Z', $options['month'], random_int(1, 28)),
+            'occurred_at' => gmdate('Y-m-d\TH:i:s\Z', random_int($from, $to)),
             'quantity' => $quantity,
         ];
     }

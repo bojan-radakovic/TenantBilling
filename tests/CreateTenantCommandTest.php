@@ -24,13 +24,13 @@ final class CreateTenantCommandTest extends KernelTestCase
         $command->assertCommandIsSuccessful();
         self::assertSame(1, preg_match('/tb_[0-9a-f]{64}/', $command->getDisplay(), $key));
         $row = Database::owner()->fetchAssociative(<<<'SQL'
-            SELECT t.name, t.currency, t.api_key_hash, p.included_units, p.price_per_1000,
+            SELECT t.name, t.currency, k.key_hash, p.included_units, p.price_per_1000,
                    p.valid_from = date_trunc('month', now() AT TIME ZONE 'UTC')::date AS this_month,
                    t.closed_through = (p.valid_from - interval '1 month')::date AS closed_before
-            FROM tenants t JOIN price_plans p ON p.tenant_id = t.id
+            FROM tenants t JOIN price_plans p ON p.tenant_id = t.id JOIN api_keys k ON k.tenant_id = t.id
             SQL);
         self::assertSame([
-            'name' => 'Acme', 'currency' => 'USD', 'api_key_hash' => hash('sha256', $key[0] ?? ''),
+            'name' => 'Acme', 'currency' => 'USD', 'key_hash' => hash('sha256', $key[0] ?? ''),
             'included_units' => 1000, 'price_per_1000' => 40, 'this_month' => true, 'closed_before' => true,
         ], $row);
     }
