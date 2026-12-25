@@ -12,10 +12,10 @@ before adding any dependency not listed here.
 ## Stack
 
 - PHP 8.5, served by FrankenPHP (`dunglas/frankenphp`, PHP 8.5 image) in its classic mode, with the
-  extensions `amqp` and `pdo_pgsql`
+  extensions `amqp`, `pcntl` (so a worker finishes its message before it stops) and `pdo_pgsql`
 - Symfony 7.4 LTS. Every Symfony package stays on 7.4, even though 8.x exists: `framework-bundle`, `console`,
-  `flex`, `runtime`, `yaml`, `security-bundle`, `validator`, `serializer`, `property-access`,
-  `monolog-bundle`, `messenger`, `amqp-messenger`, `doctrine-messenger` (only for failed messages)
+  `flex`, `runtime`, `yaml`, `security-bundle`, `validator`, `monolog-bundle`, `messenger`,
+  `amqp-messenger`, `doctrine-messenger` (only for failed messages)
 - Doctrine ORM 3 and DBAL 4 with `doctrine-bundle` and `doctrine-migrations-bundle`
 - PostgreSQL 19
 - RabbitMQ 4.4
@@ -61,6 +61,8 @@ before adding any dependency not listed here.
   one kind of usage.
 - `POST /usage-events` accepts 1 to 1,000 events. The whole request is validated first, and becomes one
   message, so it is accepted as a whole or not at all.
+- An `event_id` has 1 to 100 visible ASCII characters, a `quantity` is at most 1,000,000,000, and a request is at most
+  1 MB. An unknown field is an error.
 - `202` is sent only after RabbitMQ has confirmed the message (`confirm_timeout` is set; without it Symfony
   does not wait). Without a confirmation the answer is `503`, and the tenant sends the same request again.
 - `occurred_at` may be at most 5 minutes in the future and 90 days in the past, and not before the first price
@@ -73,9 +75,9 @@ before adding any dependency not listed here.
 
 ### Retries and failures
 
-- Temporary errors are retried with growing pauses. While the database is down, messages are retried
+- Errors are retried 5 times, after 1, 2, 4, 8 and 16 seconds. While the database is down, messages are retried
   without a limit, because the failed messages are stored in the same database.
-- A message that keeps failing for another reason goes to the failure transport, a table in PostgreSQL.
+- A message that still fails for another reason goes to the failure transport, a table in PostgreSQL.
   RabbitMQ cannot be used for it, because Symfony cannot list the messages of an AMQP queue. `messenger:failed:show`
   and `messenger:failed:retry` are the tools for it; there is no command of our own.
 
