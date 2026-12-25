@@ -1,0 +1,76 @@
+name: tenantbilling
+
+# Ports are published on 127.0.0.1 only: these services are for local use.
+services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+      BILLING_OWNER_PASSWORD: ${BILLING_OWNER_PASSWORD:?copy .env.example to .env}
+      BILLING_APP_PASSWORD: ${BILLING_APP_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5435}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      # Over TCP, because the server that runs init-db.sh listens only on its socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    build: &prod
+      context: .
+      target: prod
+    image: ${COMPOSE_PROJECT_NAME}-app
+    command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction"]
+    environment:
+      DATABASE_URL: postgresql://billing_owner:${BILLING_OWNER_PASSWORD}@postgres:5432/billing
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: *prod
+    image: ${COMPOSE_PROJECT_NAME}-app
+    environment:
+      DATABASE_URL: postgresql://billing_app:${BILLING_APP_PASSWORD}@postgres:5432/billing
+    ports:
+      - "127.0.0.1:${API_PORT:-8085}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # Only for scripts/check.sh.
+  test:
+    build:
+      context: .
+      target: dev
+    image: ${COMPOSE_PROJECT_NAME}-dev
+    command: ["vendor/bin/phpunit"]
+    environment:
+      APP_ENV: test
+      DATABASE_URL: postgresql://billing_app:${BILLING_APP_PASSWORD}@postgres:5432/billing
+      OWNER_DATABASE_URL: postgresql://billing_owner:${BILLING_OWNER_PASSWORD}@postgres:5432/billing
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    profiles: [tools]
+
+volumes:
+  postgres-data:

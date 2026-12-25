@@ -1,0 +1,15 @@
+monolog:
+    channels: [deprecation]
+
+# The tests have no handler: they look at the answers, not at the log.
+when@prod: &log
+    monolog:
+        handlers:
+            main:
+                type: stream
+                path: php://stderr
+                level: info
+                formatter: monolog.formatter.json
+                channels: ['!event', '!doctrine', '!deprecation']
+
+when@dev: *log

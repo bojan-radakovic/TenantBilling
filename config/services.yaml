@@ -1,0 +1,18 @@
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+
+    App\:
+        resource: ../src/
+        exclude:
+            - ../src/Entity/
+            - ../src/Kernel.php
+            - ../src/Security/ApiKey.php
+            - ../src/Security/TenantUser.php
+
+when@test:
+    services:
+        App\Tests\Support\WhoAmIController:
+            autowire: true
+            autoconfigure: true

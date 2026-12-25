@@ -1,0 +1,7 @@
+framework:
+    session: false
+    http_method_override: false
+
+when@test:
+    framework:
+        test: true
