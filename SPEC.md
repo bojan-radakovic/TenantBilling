@@ -164,7 +164,7 @@ adds the endpoint.
   request.
 
 ### Phase 5 — README
-- What it shows, diagrams, "Break it", measurements, decisions and trade-offs, what would change in production, and a
+- What it shows, diagrams, "Break it", measurements (`scripts/measure.sh`), decisions and trade-offs, what would change in production, and a
   short recording. It claims only what was measured.
 
 ## Out of scope

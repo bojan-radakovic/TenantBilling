@@ -6,7 +6,26 @@ Usage-based billing for a multi-tenant SaaS, in Symfony. Tenants send usage even
 invoice per tenant and month. The goal is that every accepted event is billed exactly once, to the right
 tenant, at the price of its month.
 
-**In progress.** Everything works and is tested. What is left is this page: decisions, trade-offs and measurements. [SPEC.md](SPEC.md) describes the whole project and its phases.
+![The API, the worker, RabbitMQ and PostgreSQL are killed while events arrive. Every accepted event is on exactly one invoice](docs/crash.gif)
+
+*A real run of `scripts/crash.sh`: every part of the system is killed while events arrive.*
+
+## What it shows
+
+| Problem | What the system does |
+| --- | --- |
+| A query forgets to ask for one tenant only | The database returns only rows of the current tenant, or an error |
+| The same event arrives twice, even at the same moment | Counts it once |
+| The same event id arrives with another quantity | Keeps the first one, and writes the difference down |
+| RabbitMQ is down | Answers `503`, never `202`. The tenant sends the same request again |
+| PostgreSQL is down | Accepted events wait in the queue. The API itself needs the database, and answers `503` |
+| A worker dies in the middle of a message | Another one gets the message again, and nothing is counted twice |
+| An event arrives while its month is being closed | It is on this invoice or on the next one, never on both or on none |
+| An event arrives after its month was closed | The next invoice has it, at the price of its own month |
+| Two people close the same month at once | Makes one invoice |
+| A bug tries to change an invoice | The database refuses: the service may only add invoices |
+| A key has to be replaced | The new one works before the old one ends |
+| The database has to change while requests arrive | Old and new code run at the same time, and no request fails |
 
 ## How tenants are kept apart
 
@@ -51,13 +70,30 @@ flowchart LR
 - **An event is on exactly one invoice**, also when it arrives while the month is being closed. Closing locks the tenant,
   and storing events needs the same lock. So an event is either stored before the invoice is computed, or sees that
   the month is closed, and then it goes to the next one.
-- **A late event is paid at the price of its own month.** The next invoice gets a line for that month: the charge for all its
-  units now, less what was already invoiced.
+- **A late event is paid at the price of its own month.** The next invoice gets a line for that month: the charge for
+  all its units now, less what was already invoiced.
 - **Rounding happens once per month**, not per event. A test with random events, prices and closings checks that the
   lines of each month add up to one charge for all its events.
 - **A price can only change for a future month**, and every change is written down with its old and new value.
 - **An invoice never changes.** The database does not allow the service to update or delete one.
 - **If one tenant fails**, the others still get their invoices, and the next run tries it again.
+
+```mermaid
+sequenceDiagram
+    participant W as worker
+    participant D as PostgreSQL
+    participant C as close-month
+    W->>D: lock the tenant (shared) and read the last closed month
+    C->>D: lock the tenant
+    Note over C,D: waits for the worker
+    W->>D: store the events, COMMIT
+    D-->>C: locked
+    W->>D: the next events: lock the tenant (shared)
+    Note over W,D: waits for the closing
+    C->>D: add up the events, insert the invoice,<br>mark the month as closed, COMMIT
+    D-->>W: locked, and the month is closed
+    W->>D: store the events for the next invoice, COMMIT
+```
 
 Close a month a little after its end: events that still wait in the queue go to the next invoice.
 
@@ -130,7 +166,37 @@ docker compose exec api php bin/console app:invoices:close-month 2026-11
 curl http://localhost:8085/invoices/1 -H "Authorization: Bearer $KEY"
 ```
 
-See the isolation at work. As tenant 1, a query without any condition returns one plan:
+`docker compose down` stops everything, and `docker compose down --volumes` also deletes the data.
+
+## Break it
+
+Each of these works on the running system.
+
+### Kill everything
+
+```bash
+scripts/crash.sh
+```
+
+This takes about a minute. It creates three tenants, sends events from 8 clients, and meanwhile kills the API,
+the worker, RabbitMQ and PostgreSQL one after the other. Then it closes last month, for all tenants, twice at once, and
+compares the three invoices with what the sender wrote down.
+
+The test does find mistakes. When I turned off the wait for the confirmation of RabbitMQ, 2,798 of 59,165 accepted events
+were lost.
+
+### Send an event again, with another quantity
+
+Send the event `e1` from above with `"quantity": 500`. The answer is `202`, but the usage does not change, and the
+difference is written down:
+
+```bash
+docker compose exec postgres psql -U postgres -d billing -c "SELECT * FROM event_conflicts"
+```
+
+### Read the data of another tenant
+
+As tenant 1, a query without any condition returns the rows of tenant 1 only:
 
 ```bash
 docker compose exec postgres psql -U postgres -d billing -c "SET ROLE billing_app" -c "SET app.tenant_id = 1" -c "SELECT * FROM price_plans"
@@ -142,22 +208,58 @@ Without a tenant it is an error:
 docker compose exec postgres psql -U postgres -d billing -c "SET ROLE billing_app" -c "SELECT * FROM price_plans"
 ```
 
-`docker compose down` stops everything, and `docker compose down --volumes` also deletes the data.
-
-## Kill it
-
-This takes about a minute. It creates three tenants, sends events from 8 clients, and meanwhile kills the API,
-the worker, RabbitMQ and PostgreSQL one after the other. Then it closes last month, for all tenants, and compares the
-three invoices with what the sender wrote down:
+And tenant 1 cannot write a row for tenant 2:
 
 ```bash
-scripts/crash.sh
+docker compose exec postgres psql -U postgres -d billing -c "SET ROLE billing_app" -c "SET app.tenant_id = 1" -c "INSERT INTO price_plans (tenant_id, valid_from, included_units, price_per_1000) VALUES (2, '2099-02-01', 0, 1)"
 ```
 
-One run on a laptop: 8 kills, 3,061 requests, 288 of them sent again, and all three invoices right to the cent.
+### Change an invoice
 
-The test does find mistakes. When I turned off the wait for the confirmation of RabbitMQ, 2,798 of 59,165 accepted events
-were lost.
+```bash
+docker compose exec postgres psql -U postgres -d billing -c "SET ROLE billing_app" -c "SET app.tenant_id = 1" -c "UPDATE invoices SET total = 0"
+```
+
+The database answers `permission denied`.
+
+### Close a month while its events arrive
+
+This is a race, so a check does it, three times at once and with a system of its own:
+
+```bash
+scripts/check.sh billing
+```
+
+## How fast it is
+
+One tenant sends events, and each client sends its next request when it has the answer:
+
+| Clients | Requests/s with 1 event | Half of them within | Events/s, 100 in a request | Half of them within |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 120 | 8 ms | 8,900 | 11 ms |
+| 8 | 540 | 14 ms | 42,800 | 18 ms |
+| 32 | 510 | 60 ms | 46,400 | 66 ms |
+
+One worker stores about 11,500 events per second, and four about 19,900, again in messages of 100 from one tenant.
+
+*The middle one of three runs, rounded. Apple M3 Pro, everything in Docker Desktop on the same computer as the sender,
+which was not otherwise idle, with default settings. No worker ran while the API was measured. Run it with
+`scripts/measure.sh`; it takes about two minutes.*
+
+- **Send many events in a request.** 100 events take hardly longer than one.
+- **The API accepts faster than the workers store.** The queue takes a peak, but over a long time the workers are the
+  limit. Four of them are less than twice as fast as one. I have not looked for the reason.
+- **32 clients get hardly more done than 8.** They only wait longer.
+
+Closing a month, with a million events in the database each time:
+
+| | Three runs |
+| --- | ---: |
+| 1 tenant with 1,000,000 events | 0.3, 3.4 and 0.3 s |
+| 1,000 tenants with 1,000 events each | 1.6, 5.0 and 1.6 s |
+
+The slow run was slow in both, and I do not know why. The events of a tenant wait while its invoice is made, so the first
+row is also about the longest time that they wait.
 
 ## Replace an API key
 
@@ -196,6 +298,46 @@ Whoever deploys has to keep to these steps: run the migration of step 1 alone, w
 `doctrine:migrations:migrate 'Migrations\Version20270101000004'`, and the last one when no old code is left. Plain
 `docker compose up` does not do that. It runs all migrations first and then replaces the only container, so it is not a
 deploy without downtime.
+
+## Decisions and trade-offs
+
+- **Row-level security instead of a Doctrine filter.** A filter does not cover raw SQL, and somebody can turn it off. The
+  price: every query for a tenant needs a transaction, and the migrations need a second role.
+- **One database for all tenants.** A schema or database for each would separate them more, but every migration would run
+  once per tenant.
+- **`202` only after RabbitMQ has confirmed.** Every request waits for the confirmation, and is refused while RabbitMQ is
+  down. The other way, tenants would lose events that they believe are accepted.
+- **A queue in front of the database.** Slow writes do not slow down the tenants, and a peak waits in the queue. The price
+  is that usage is a moment behind, and that a tenant does not learn that an event conflicts with an earlier one.
+- **The first event wins.** An event that could be changed later could change an invoice that was already sent.
+- **Closing locks the tenant.** It is simple to reason about, but events of this tenant wait until its invoice is
+  stored. Other tenants do not wait.
+- **A late event goes to the next invoice** instead of changing the old one. A correction of a price that was wrong
+  is not possible this way; that would need a credit note, which is left out.
+- **Money is an integer number of cents**, and one rule rounds it once per month. Adding up rounded events would be wrong
+  by up to half a cent for each event.
+- **Usage is added up when the month is closed**, not counted along the way. There is no second number that could disagree
+  with the events. The price is that closing reads all events of the month.
+- **Expand/contract** needs three releases for one change. A short downtime would be cheaper, and for many systems it is
+  the better choice.
+- **API keys are stored as a plain SHA-256.** That is fast, and enough for 256 random bits. A password would need a
+  slow hash.
+
+## In production
+
+- **`usage_events` partitioned by month.** It grows for ever now, and old months could move to cheaper storage.
+- **Three RabbitMQ nodes with a quorum queue.** With one node, a broken disk loses the events that wait in it.
+- **An alert on the age of the queue and on failed messages.** Nobody else notices when events stop being stored, and
+  a month should not be closed before its events are.
+- **PostgreSQL with a replica and backups**, and a tested restore.
+- **A limit of requests per tenant**, so one of them cannot fill the queue for all.
+- **FrankenPHP in worker mode.** Now Symfony starts again for every request. Worker mode keeps it in memory, which
+  is faster, but then no state may survive from one tenant to the next.
+- **The passwords from a secret store**, and HTTPS in front of the API.
+- **SSO for operators** (OpenID Connect or SAML 2.0) instead of one shared key. Then the price history could say who
+  made a change.
+- **`close-month` on a schedule**, with an alert when a tenant fails.
+- **A deploy that knows the steps** of a migration, instead of `docker compose up`.
 
 ## Failed messages
 

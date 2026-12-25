@@ -89,7 +89,7 @@ services:
     stop_grace_period: 30s # it finishes the message that it works on
     restart: unless-stopped
 
-  # Only for scripts/crash.sh and scripts/check.sh.
+  # Only for scripts/crash.sh, scripts/check.sh and scripts/measure.sh.
   load:
     build: *prod
     image: ${COMPOSE_PROJECT_NAME}-app
