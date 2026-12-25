@@ -21,20 +21,20 @@ for size in 1 100; do
 done
 
 echo "== workers store them, 100 in a message"
-# The messages with one event are at the front of the queue.
-docker compose up --detach --no-deps worker
-while [ "$(sql "SELECT count(*) FROM usage_events")" -lt 50000 ]; do sleep 0.5; done
-for workers in 1 4; do
+for workers in 1 2 4; do
+  docker compose run --rm --no-deps --volume ./scripts/measure.php:/measure.php load php /measure.php http://api:8080 "$key" 16 100 $((4 + 4 * workers)) >/dev/null
   docker compose up --detach --no-deps --scale worker="$workers" worker
-  sleep 2
+  # The messages with one event are at the front of the queue.
+  while [ "$(sql "SELECT count(*) FROM usage_events")" -lt 50000 ]; do sleep 0.5; done
+  sleep 1
   read -r count time <<<"$(sql "SELECT count(*), extract(epoch FROM now()) FROM usage_events")"
-  sleep 6
+  sleep 4
   read -r count2 time2 <<<"$(sql "SELECT count(*), extract(epoch FROM now()) FROM usage_events")"
   waiting=$(docker compose exec -T rabbitmq rabbitmqctl list_queues --silent name messages_ready | awk '$1 == "usage" { print $2 }')
   [ "$waiting" -gt 0 ] || { echo "the queue ran empty, so this would be too low"; exit 1; }
   awk -v w="$workers" -v n="$((count2 - count))" -v t="$time2" -v s="$time" 'BEGIN { printf "%d worker(s): %d events/s\n", w, n / (t - s) }'
+  docker compose stop worker
 done
-docker compose stop worker
 
 echo "== closing a month"
 TIMEFORMAT="%1R seconds"
