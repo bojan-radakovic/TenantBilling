@@ -1,0 +1,37 @@
+framework:
+    messenger:
+        failure_transport: failed
+        buses:
+            messenger.bus.default:
+                middleware:
+                    - App\Messenger\RetryWhileDatabaseIsDown
+        transports:
+            usage:
+                dsn: '%env(RABBITMQ_URL)%'
+                options:
+                    exchange: { name: usage }
+                    queues: { usage: ~ }
+                    # Without it, Symfony does not wait for RabbitMQ, and a lost message would look accepted.
+                    confirm_timeout: 5
+                    connect_timeout: 3
+                    rpc_timeout: 5
+                retry_strategy: # after 1, 2, 4, 8 and 16 seconds
+                    max_retries: 5
+                    delay: 1000
+                    multiplier: 2
+                    max_delay: 30000
+                    jitter: 0 # every delay has a queue of its own in RabbitMQ
+            # In PostgreSQL, because Symfony cannot list the messages of a queue in RabbitMQ.
+            failed:
+                dsn: doctrine://default
+                options: { table_name: failed_messages, auto_setup: false, use_notify: false }
+        routing:
+            App\Usage\StoreUsageEvents: usage
+
+when@test:
+    framework:
+        messenger:
+            transports:
+                usage:
+                    dsn: '%env(RABBITMQ_URL)%'
+                    retry_strategy: { max_retries: 2, delay: 50 }

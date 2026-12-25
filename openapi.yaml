@@ -1,0 +1,157 @@
+openapi: 3.0.3
+info:
+  title: TenantBilling
+  version: 0.2.0
+  description: >
+    Tenants send usage events, and the service makes one invoice per tenant and month. Months are in UTC.
+servers:
+  - url: /
+security:
+  - apiKey: []
+paths:
+  /health:
+    get:
+      summary: Whether the service can reach its database
+      security: []
+      responses:
+        "200":
+          description: It can
+          content: &health
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, enum: [ok, unavailable] }
+        "503":
+          description: It cannot
+          content: *health
+  /usage-events:
+    post:
+      summary: Accept usage events
+      description: >
+        The events are accepted together or not at all, and stored a moment later. An event_id counts once,
+        so a request without an answer, or with 503, can be sent again. If an event_id is used again with
+        other content, the first event stays.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [events]
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { $ref: "#/components/schemas/UsageEvent" }
+      responses:
+        "202":
+          description: The events are in the queue
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [accepted]
+                properties:
+                  accepted: { type: integer, minimum: 1, maximum: 1000 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /tenants/{id}/usage:
+    get:
+      summary: The usage of one month
+      description: Events are stored a moment after they are accepted, so the newest can be missing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, pattern: '^20\d\d-(0[1-9]|1[0-2])$' }
+          example: 2027-01
+      responses:
+        "200":
+          description: The sum of all events that happened in this month
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [tenant_id, month, units, events]
+                properties:
+                  tenant_id: { type: integer }
+                  month: { type: string }
+                  units: { type: integer, minimum: 0 }
+                  events: { type: integer, minimum: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+  schemas:
+    UsageEvent:
+      type: object
+      additionalProperties: false
+      required: [event_id, occurred_at, quantity]
+      properties:
+        event_id:
+          type: string
+          description: Chosen by the tenant. Visible ASCII characters.
+          pattern: '^[!-~]{1,100}$'
+        occurred_at:
+          type: string
+          format: date-time
+          description: At most 5 minutes from now and 90 days ago, and not before the first price plan.
+        quantity: { type: integer, minimum: 1, maximum: 1000000000 }
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        errors:
+          type: array
+          description: At most the first 20.
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, message]
+            properties:
+              path: { type: string, example: "[events][0][quantity]" }
+              message: { type: string }
+  responses:
+    Problem:
+      description: The request was refused
+      content: &problem
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unauthorized:
+      description: The API key is missing or wrong
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema: { type: string }
+      content: *problem
+    Unavailable:
+      description: The database or the queue cannot be reached. Send the same request again
+      headers:
+        Retry-After:
+          required: true
+          schema: { type: integer }
+      content: *problem

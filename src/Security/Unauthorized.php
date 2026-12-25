@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Security;
 
-use Symfony\Component\HttpFoundation\JsonResponse;
+use App\Http\Problem;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
@@ -16,11 +16,7 @@ final class Unauthorized implements AuthenticationEntryPointInterface, Authentic
 {
     public function start(Request $request, ?AuthenticationException $authException = null): Response
     {
-        return new JsonResponse(
-            ['type' => 'about:blank', 'title' => 'Unauthorized', 'status' => 401, 'detail' => 'A valid API key is required.'],
-            401,
-            ['Content-Type' => 'application/problem+json', 'WWW-Authenticate' => 'Bearer'],
-        );
+        return Problem::response(401, 'A valid API key is required.', headers: ['WWW-Authenticate' => 'Bearer']);
     }
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response

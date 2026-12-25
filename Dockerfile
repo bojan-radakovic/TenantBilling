@@ -1,5 +1,5 @@
 FROM dunglas/frankenphp:1-php8.5 AS base
-RUN install-php-extensions pdo_pgsql opcache
+RUN install-php-extensions amqp pcntl pdo_pgsql opcache
 WORKDIR /app
 # Port 8080 needs no special rights, so the service does not run as root.
 ENV SERVER_NAME=:8080
@@ -26,6 +26,6 @@ COPY migrations migrations
 COPY public public
 COPY src src
 RUN composer dump-autoload --no-dev --classmap-authoritative \
-    && DATABASE_URL=postgresql://none php bin/console cache:clear \
+    && DATABASE_URL=postgresql://none RABBITMQ_URL=amqp://none php bin/console cache:clear \
     && chown -R www-data:www-data var /data /config
 USER www-data

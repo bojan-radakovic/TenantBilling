@@ -21,6 +21,23 @@ services:
       retries: 30
     restart: unless-stopped
 
+  rabbitmq:
+    image: rabbitmq:4.4-management
+    hostname: rabbitmq # its data belongs to this name
+    environment:
+      RABBITMQ_DEFAULT_USER: billing
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?copy it from .env.example to .env}
+    ports:
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15673}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "--quiet", "check_port_connectivity"]
+      interval: 2s
+      timeout: 10s
+      retries: 30
+    restart: unless-stopped
+
   migrate:
     build: &prod
       context: .
@@ -29,6 +46,7 @@ services:
     command: ["php", "bin/console", "doctrine:migrations:migrate", "--no-interaction"]
     environment:
       DATABASE_URL: postgresql://billing_owner:${BILLING_OWNER_PASSWORD}@postgres:5432/billing
+      RABBITMQ_URL: amqp://none
     healthcheck:
       disable: true
     depends_on:
@@ -38,12 +56,13 @@ services:
   api:
     build: *prod
     image: ${COMPOSE_PROJECT_NAME}-app
-    environment:
+    environment: &service
       DATABASE_URL: postgresql://billing_app:${BILLING_APP_PASSWORD}@postgres:5432/billing
+      RABBITMQ_URL: amqp://billing:${RABBITMQ_PASSWORD}@rabbitmq:5672/%2f
     ports:
       - "127.0.0.1:${API_PORT:-8085}:8080"
-    depends_on:
-      postgres:
+    depends_on: &ready
+      rabbitmq:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -54,6 +73,18 @@ services:
       retries: 30
     restart: unless-stopped
 
+  # Stores the events of the queue. It ends after an hour and starts again, as Symfony recommends.
+  worker:
+    build: *prod
+    image: ${COMPOSE_PROJECT_NAME}-app
+    command: ["php", "bin/console", "messenger:consume", "usage", "--time-limit=3600", "--memory-limit=128M"]
+    environment: *service
+    depends_on: *ready
+    healthcheck:
+      disable: true
+    stop_grace_period: 30s # it finishes the message that it works on
+    restart: unless-stopped
+
   # Only for scripts/check.sh.
   test:
     build:
@@ -62,15 +93,14 @@ services:
     image: ${COMPOSE_PROJECT_NAME}-dev
     command: ["vendor/bin/phpunit"]
     environment:
+      <<: *service
       APP_ENV: test
-      DATABASE_URL: postgresql://billing_app:${BILLING_APP_PASSWORD}@postgres:5432/billing
       OWNER_DATABASE_URL: postgresql://billing_owner:${BILLING_OWNER_PASSWORD}@postgres:5432/billing
     healthcheck:
       disable: true
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
+    depends_on: *ready
     profiles: [tools]
 
 volumes:
   postgres-data:
+  rabbitmq-data:
