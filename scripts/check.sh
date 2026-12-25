@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs the checks of the project. Needs only Docker: no PHP and no Composer.
 #   scripts/check.sh          all of them at the same time
-#   scripts/check.sh <name>   one of them: style, static, vulnerable, test, compose, broker, crash or billing
+#   scripts/check.sh <name>   one of them: style, static, vulnerable, test, compose, broker, crash, billing or load
 # CI runs the same checks, each on its own machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-checks="style static vulnerable test compose broker crash billing"
+checks="style static vulnerable test compose broker crash billing load"
 
 # Runs a script in the image with the tools. It works on a copy, so nothing reaches the repository.
 in_image() {
@@ -270,6 +270,13 @@ billing() (
   [ "$(cat "$answers")" = "$(printf '200%.0s' {1..10})" ] || { echo "answered $(cat "$answers")"; exit 1; }
   [ "$(sql "SELECT count(*) FROM price_audit WHERE new_value->>'valid_from' = '2098-01-01'")" = 1 ] ||
     { echo "the history is wrong"; exit 1; }
+)
+
+# Kills every part of the system while events arrive, and compares the invoices with the books of the sender.
+load() (
+  own_project load
+  docker compose up --build --detach --wait --quiet-pull api worker || { docker compose logs; exit 1; }
+  scripts/crash.sh || { docker compose logs --tail 60 api worker; exit 1; }
 )
 
 case " $checks " in

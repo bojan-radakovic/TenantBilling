@@ -89,6 +89,16 @@ services:
     stop_grace_period: 30s # it finishes the message that it works on
     restart: unless-stopped
 
+  # Only for scripts/crash.sh and scripts/check.sh.
+  load:
+    build: *prod
+    image: ${COMPOSE_PROJECT_NAME}-app
+    volumes:
+      - ./scripts/load.php:/load.php:ro
+    healthcheck:
+      disable: true
+    profiles: [tools]
+
   # Only for scripts/check.sh.
   test:
     build:
