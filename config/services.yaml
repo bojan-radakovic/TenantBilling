@@ -9,6 +9,7 @@ services:
             - ../src/Entity/
             - ../src/Kernel.php
             - ../src/Security/ApiKey.php
+            - ../src/Security/OperatorUser.php
             - ../src/Security/TenantUser.php
 
 when@test:
