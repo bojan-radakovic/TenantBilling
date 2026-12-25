@@ -23,9 +23,19 @@ class Tenant
         public readonly string $apiKeyHash,
         /** The last month that was closed, as its first day. */
         #[ORM\Column(type: Types::DATE_IMMUTABLE)]
-        public readonly \DateTimeImmutable $closedThrough,
+        public private(set) \DateTimeImmutable $closedThrough,
         #[ORM\Column(type: Types::DATETIMETZ_IMMUTABLE)]
         public readonly \DateTimeImmutable $createdAt,
     ) {
+    }
+
+    /** Months are closed in order, so none can be forgotten. */
+    public function close(\DateTimeImmutable $month): void
+    {
+        $next = $this->closedThrough->modify('+1 month');
+        if ($next->format('Y-m') !== $month->format('Y-m')) {
+            throw new \DomainException(\sprintf('The next month to close is %s.', $next->format('Y-m')));
+        }
+        $this->closedThrough = $month;
     }
 }

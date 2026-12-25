@@ -1,9 +1,10 @@
 openapi: 3.0.3
 info:
   title: TenantBilling
-  version: 0.2.0
+  version: 0.3.0
   description: >
-    Tenants send usage events, and the service makes one invoice per tenant and month. Months are in UTC.
+    Tenants send usage events, and the service makes one invoice per tenant and month. Months are in UTC, and
+    amounts are in minor units, such as cents.
 servers:
   - url: /
 security:
@@ -61,6 +62,7 @@ paths:
                   accepted: { type: integer, minimum: 1, maximum: 1000 }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Problem" }
         "413": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -93,8 +95,117 @@ paths:
                   units: { type: integer, minimum: 0 }
                   events: { type: integer, minimum: 0 }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /tenants/{id}/price-plans/{month}:
+    put:
+      summary: Set the price from a future month on
+      description: Only for the operator. The plan is valid until the next one starts.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - name: month
+          in: path
+          required: true
+          schema: { type: string, pattern: '^20\d\d-(0[1-9]|1[0-2])$' }
+          example: 2027-02
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [included_units, price_per_1000]
+              properties:
+                included_units: { type: integer, minimum: 0, maximum: 1000000000000 }
+                price_per_1000:
+                  type: integer
+                  minimum: 0
+                  maximum: 1000000000
+                  description: "For 1,000 units after the included ones: 40 is 0.0004 EUR per unit"
+      responses:
+        "200":
+          description: The stored plan
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [tenant_id, month, currency, included_units, price_per_1000]
+                properties:
+                  tenant_id: { type: integer }
+                  month: { type: string }
+                  currency: { $ref: "#/components/schemas/Currency" }
+                  included_units: { type: integer }
+                  price_per_1000: { type: integer }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /tenants/{id}/invoices:
+    get:
+      summary: All invoices, the newest first
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: Without their lines
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [invoices]
+                properties:
+                  invoices:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, month, currency, total]
+                      properties: &invoice
+                        id: { type: integer }
+                        month: { type: string }
+                        currency: { $ref: "#/components/schemas/Currency" }
+                        total: { type: integer, minimum: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /invoices/{id}:
+    get:
+      summary: One invoice
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: With one line for its month, and one for each earlier month with events that came late
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, month, currency, total, lines]
+                properties:
+                  <<: *invoice
+                  lines:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [usage_month, units, amount]
+                      properties:
+                        usage_month: { type: string }
+                        units: { type: integer, minimum: 0 }
+                        amount: { type: integer, minimum: 0 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Unavailable" }
 components:
   securitySchemes:
@@ -102,6 +213,7 @@ components:
       type: http
       scheme: bearer
   schemas:
+    Currency: { type: string, enum: [EUR, USD] }
     UsageEvent:
       type: object
       additionalProperties: false

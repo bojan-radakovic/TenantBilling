@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [style, static, vulnerable, test, compose, broker, crash]
+        check: [style, static, vulnerable, test, compose, broker, crash, billing]
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

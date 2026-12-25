@@ -26,6 +26,6 @@ COPY migrations migrations
 COPY public public
 COPY src src
 RUN composer dump-autoload --no-dev --classmap-authoritative \
-    && DATABASE_URL=postgresql://none RABBITMQ_URL=amqp://none php bin/console cache:clear \
+    && DATABASE_URL=postgresql://none RABBITMQ_URL=amqp://none OPERATOR_KEY_HASH= php bin/console cache:clear \
     && chown -R www-data:www-data var /data /config
 USER www-data

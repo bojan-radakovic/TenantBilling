@@ -32,9 +32,11 @@ services:
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "--quiet", "check_port_connectivity"]
+      # Not rabbitmq-diagnostics: it runs as root here, and if it is faster than the server, it creates the
+      # cookie file, which the server then cannot read.
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]
       interval: 2s
-      timeout: 10s
+      timeout: 5s
       retries: 30
     restart: unless-stopped
 
@@ -47,6 +49,7 @@ services:
     environment:
       DATABASE_URL: postgresql://billing_owner:${BILLING_OWNER_PASSWORD}@postgres:5432/billing
       RABBITMQ_URL: amqp://none
+      OPERATOR_KEY_HASH: ""
     healthcheck:
       disable: true
     depends_on:
@@ -59,6 +62,7 @@ services:
     environment: &service
       DATABASE_URL: postgresql://billing_app:${BILLING_APP_PASSWORD}@postgres:5432/billing
       RABBITMQ_URL: amqp://billing:${RABBITMQ_PASSWORD}@rabbitmq:5672/%2f
+      OPERATOR_KEY_HASH: ${OPERATOR_KEY_HASH:-}
     ports:
       - "127.0.0.1:${API_PORT:-8085}:8080"
     depends_on: &ready
@@ -95,6 +99,7 @@ services:
     environment:
       <<: *service
       APP_ENV: test
+      OPERATOR_KEY_HASH: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 # of the key "test"
       OWNER_DATABASE_URL: postgresql://billing_owner:${BILLING_OWNER_PASSWORD}@postgres:5432/billing
     healthcheck:
       disable: true

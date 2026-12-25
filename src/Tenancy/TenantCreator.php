@@ -29,7 +29,7 @@ final readonly class TenantCreator
         // The id comes first, because the policies need it before the first row of the tenant.
         $id = $this->connection->fetchOne("SELECT nextval('tenants_id_seq')");
         \assert(\is_int($id));
-        $apiKey = ApiKey::generate();
+        $apiKey = ApiKey::generate('tb_');
 
         $this->context->run($id, function () use ($id, $name, $currency, $includedUnits, $pricePer1000, $apiKey): void {
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));

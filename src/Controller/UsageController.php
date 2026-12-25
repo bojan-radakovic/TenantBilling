@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Billing\Month;
 use App\Http\InvalidRequest;
 use App\Security\TenantUser;
 use App\Usage\StoreUsageEvents;
@@ -45,11 +46,9 @@ final readonly class UsageController
             throw new NotFoundHttpException('There is no such tenant.');
         }
         $month = $request->query->getString('month');
-        if (1 !== preg_match('~^20\d\d-(0[1-9]|1[0-2])\z~', $month)) {
-            throw new InvalidRequest('The month must look like 2027-01.');
-        }
+        $day = Month::parse($month) ?? throw new InvalidRequest('The month must look like 2027-01.');
 
-        $usage = $this->store->usage($user->tenantId, new \DateTimeImmutable($month.'-01', new \DateTimeZone('UTC')));
+        $usage = $this->store->usage($user->tenantId, $day);
 
         return new JsonResponse(['tenant_id' => $user->tenantId, 'month' => $month] + $usage);
     }

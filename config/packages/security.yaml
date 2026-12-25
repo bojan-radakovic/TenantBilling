@@ -11,4 +11,5 @@ security:
             entry_point: App\Security\Unauthorized
     # Everything else needs a key, also an endpoint that somebody adds later.
     access_control:
+        - { path: '^/tenants/[^/]+/price-plans/', roles: ROLE_OPERATOR }
         - { path: ^/, roles: ROLE_TENANT }

@@ -8,6 +8,8 @@
         "ext-amqp": "*",
         "ext-pcntl": "*",
         "ext-pdo_pgsql": "*",
+        "brick/math": "^1.0",
+        "brick/money": "^0.15",
         "doctrine/dbal": "^4.6",
         "doctrine/doctrine-bundle": "^3.4",
         "doctrine/doctrine-migrations-bundle": "^4.0",

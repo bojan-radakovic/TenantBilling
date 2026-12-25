@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Command;
 
+use App\Billing\PricePlanRequest;
 use App\Tenancy\TenantCreator;
 use Symfony\Component\Console\Attribute\Argument;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -30,8 +31,8 @@ final readonly class CreateTenantCommand
         $error = match (true) {
             '' === trim($name) => 'The name is empty.',
             !\in_array($currency, self::CURRENCIES, true) => 'The currency must be EUR or USD.',
-            $includedUnits < 0 => 'The included units cannot be negative.',
-            $pricePer1000 < 0 => 'The price cannot be negative.',
+            $includedUnits < 0 || $includedUnits > PricePlanRequest::MAX_UNITS => 'The included units must be from 0 to 1,000,000,000,000.',
+            $pricePer1000 < 0 || $pricePer1000 > PricePlanRequest::MAX_PRICE => 'The price must be from 0 to 1,000,000,000.',
             default => null,
         };
         if (null !== $error) {
