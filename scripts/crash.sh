@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 seconds=${1:-40}
+export COMPOSE_PROGRESS=quiet
 # Without /dev/null it would read the rest of the list in the last loop.
 sql() { docker compose exec -T postgres psql -U postgres -d billing -qtA -v ON_ERROR_STOP=1 -c "$1" </dev/null; }
 
